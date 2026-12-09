@@ -82,12 +82,18 @@ export function buildOrderEmailHtml(order, { forOwner = false } = {}) {
 
   // значення, які надсилає сайт (Delivery / Recipient-Select) -> українською
   const DELIVERY_UA = {
-    pickup: "Самовивіз з магазину",
-    courier: "Кур'єрська доставка",
-    taxi: "Таксі",
+    pickup: "Самовивіз зі студії",
+    courier: "Доставка таксі",
+    taxi: "Доставка таксі",
     delivery: "Доставка",
   };
-  const deliveryLabel = DELIVERY_UA[String(delivery ?? "").trim().toLowerCase()] || delivery || "—";
+  // доставка таксі по зонах: order_data.delivery = { type, zone, title, price }
+  const deliveryInfo = order_data?.delivery || null;
+  const deliveryFee = Number(deliveryInfo?.price) || 0;
+  const deliveryLabel =
+    deliveryInfo?.title ||
+    DELIVERY_UA[String(delivery ?? "").trim().toLowerCase()] ||
+    delivery || "—";
 
   const rs = String(recipient_select ?? "").trim().toLowerCase();
   const recipientIsOther = rs === "other" || rs.includes("інша");
@@ -190,6 +196,16 @@ export function buildOrderEmailHtml(order, { forOwner = false } = {}) {
         </thead>
         <tbody>
           ${buildItemsHtml(items)}
+          ${deliveryInfo && deliveryInfo.type === "Taxi" ? `
+          <tr>
+            <td style="padding:10px 12px;border-bottom:1px solid #f0ebe6;vertical-align:middle;text-align:center;font-size:20px;">🚕</td>
+            <td colspan="2" style="padding:10px 12px;border-bottom:1px solid #f0ebe6;vertical-align:middle;color:#2c1a0e;font-size:14px;">
+              ${deliveryInfo.title || "Доставка таксі"}
+            </td>
+            <td style="padding:10px 12px;border-bottom:1px solid #f0ebe6;vertical-align:middle;text-align:right;color:#2c1a0e;font-size:14px;font-weight:600;white-space:nowrap;">
+              ${deliveryFee > 0 ? formatPrice(deliveryFee) : "уточнимо"}
+            </td>
+          </tr>` : ""}
         </tbody>
         <tfoot>
           <tr style="background:#fdf0e8;">

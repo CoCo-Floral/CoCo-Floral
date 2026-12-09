@@ -7,6 +7,7 @@ import { fileURLToPath } from "url";
 import { sendOrderEmail, sendOwnerOrderEmail } from "./email.js";
 import { registerGoogleFeed } from "./feed.js";
 import { registerPricing, initPricingStore, loadPricesFromDb } from "./pricing.js";
+import { resolveDelivery } from "./delivery.js";
 
 const app = express();
 
@@ -103,6 +104,18 @@ function buildCart(productsObj) {
   return { items, total };
 }
 
+// Кошик + доставка: total = товари + вартість доставки (таксі по зонах)
+function buildOrderCart(data) {
+  const cart = buildCart(data.Products);
+  const delivery = resolveDelivery(data);
+  return {
+    items: cart.items,
+    items_total: cart.total,
+    delivery,
+    total: cart.total + (delivery.price || 0),
+  };
+}
+
 async function saveOrderToDB(data, { paymentStatus = "pending", paymentType = "cash" } = {}) {
   const order_uid = makeOrderUid();
 
@@ -110,7 +123,8 @@ async function saveOrderToDB(data, { paymentStatus = "pending", paymentType = "c
   const phone = cleanPhone(data.Phone);
   const email = cleanText(data.Email) || null;
 
-  const delivery = cleanText(data.Delivery) || null;
+  const cart = buildOrderCart(data);
+  const delivery = cart.delivery.type || cleanText(data.Delivery) || null;
 
   // як у твоєму коді, але підстрахуємось під "Adress" з клієнта
   const address = cleanText(data.Address || data.Adress);
@@ -128,8 +142,7 @@ async function saveOrderToDB(data, { paymentStatus = "pending", paymentType = "c
 
   if (!name || !phone) throw new Error("Name and Phone are required");
 
-  const cart = buildCart(data.Products);
-  const order_data = cart; // { items, total }
+  const order_data = cart; // { items, items_total, delivery, total }
 
   const q = `
     INSERT INTO orders
@@ -168,7 +181,7 @@ async function saveOrderToDB(data, { paymentStatus = "pending", paymentType = "c
   ];
 
   const result = await pool.query(q, params);
-  return { ...result.rows[0], total: cart.total };
+  return { ...result.rows[0], total: cart.total, delivery, order_data };
 }
 
 // ================== DB migration (одноразово, безпечно повторювати) ==================
@@ -447,6 +460,20 @@ function buildCartForMono(cart) {
     };
   });
 
+  // доставка таксі — окремий рядок у рахунку mono, щоб сума збігалася
+  const fee = Number(cart.delivery?.price) || 0;
+  if (fee > 0) {
+    const sum = toKopiyky(fee);
+    basketOrder.push({
+      name: cart.delivery.title || "Доставка",
+      qty: 1,
+      sum,
+      total: sum,
+      code: "delivery",
+      unit: "посл.",
+    });
+  }
+
   const amount = basketOrder.reduce((acc, x) => acc + x.total, 0);
   return { amount, basketOrder };
 }
@@ -515,7 +542,7 @@ async function createMonoInvoice({ order_uid, order_number, data, cart }) {
   return { invoiceId, pageUrl, amount };
 }
 
-async function saveCardOrderToDB(data, { order_uid, order_number, invoiceId, pageUrl, amountKop }) {
+async function saveCardOrderToDB(data, { order_uid, order_number, invoiceId, pageUrl, amountKop, cart }) {
   // Запис аналогічний saveOrderToDB, але:
   // - order_uid беремо той самий, що передали в mono (reference)
   // - payment = "card"
@@ -526,7 +553,7 @@ async function saveCardOrderToDB(data, { order_uid, order_number, invoiceId, pag
   const phone = cleanPhone(data.Phone);
   const email = cleanText(data.Email) || null;
 
-  const delivery = cleanText(data.Delivery) || null;
+  const delivery = cart.delivery?.type || cleanText(data.Delivery) || null;
   const address = cleanText(data.Address || data.Adress);
   const addressOrNull = address ? address : null;
 
@@ -541,8 +568,6 @@ async function saveCardOrderToDB(data, { order_uid, order_number, invoiceId, pag
   const call_me = cleanText(data["call-me"]) || null;
 
   if (!name || !phone) throw new Error("Name and Phone are required");
-
-  const cart = buildCart(data.Products);
 
   const order_data = {
     ...cart,
@@ -706,7 +731,6 @@ app.post("/order", async (req, res) => {
       name: data.Name,
       phone: data.Phone,
       email: data.Email,
-      delivery: data.Delivery,
       address: data.Address || data.Adress,
       date: data.Date,
       time: data.Time,
@@ -716,7 +740,8 @@ app.post("/order", async (req, res) => {
       recipient_select: data["Recipient-Select"],
       recipient_phone: data["Recipient-phone"],
       call_me: data["call-me"],
-      order_data: buildCart(data.Products),
+      delivery: saved.delivery,
+      order_data: saved.order_data,
     };
     sendOrderEmail(emailOrder).catch(console.error);
     sendOwnerOrderEmail(emailOrder).catch(console.error);
@@ -749,7 +774,6 @@ app.post("/order", async (req, res) => {
       name: data.Name,
       phone: data.Phone,
       email: data.Email,
-      delivery: data.Delivery,
       address: data.Address || data.Adress,
       date: data.Date,
       time: data.Time,
@@ -759,7 +783,8 @@ app.post("/order", async (req, res) => {
       recipient_select: data["Recipient-Select"],
       recipient_phone: data["Recipient-phone"],
       call_me: data["call-me"],
-      order_data: buildCart(data.Products),
+      delivery: saved.delivery,
+      order_data: saved.order_data,
     };
     sendOrderEmail(emailOrder).catch(console.error);
     sendOwnerOrderEmail(emailOrder).catch(console.error);
@@ -783,7 +808,7 @@ app.post("/order", async (req, res) => {
   if (data.Payment === "card") {
     try {
       const order_uid = makeOrderUid();
-      const cart = buildCart(data.Products);
+      const cart = buildOrderCart(data);
       // резервуємо короткий номер заздалегідь — він потрапить у призначення платежу mono
       const order_number = await reserveOrderNumber();
       const invoice = await createMonoInvoice({ order_uid, order_number, data, cart });
@@ -793,6 +818,7 @@ app.post("/order", async (req, res) => {
         invoiceId: invoice.invoiceId,
         pageUrl: invoice.pageUrl,
         amountKop: invoice.amount,
+        cart,
       });
       return res.json({
         ok: true,
@@ -858,6 +884,7 @@ app.get("/order-status/:uid", async (req, res) => {
       order_number: o.order_number,
       payment: o.payment,
       value: Number(o.order_data?.total) || 0,
+      shipping: Number(o.order_data?.delivery?.price) || 0,
       currency: "UAH",
       items: (o.order_data?.items || []).map((it) => ({
         sku: it.sku, title: it.title, qty: it.qty, price: it.price,
