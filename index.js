@@ -8,6 +8,7 @@ import { sendOrderEmail, sendOwnerOrderEmail } from "./email.js";
 import { registerGoogleFeed } from "./feed.js";
 import { registerPricing, initPricingStore, loadPricesFromDb } from "./pricing.js";
 import { resolveDelivery } from "./delivery.js";
+import { resolveCardText } from "./card.js";
 
 const app = express();
 
@@ -105,14 +106,17 @@ function buildCart(productsObj) {
 }
 
 // Кошик + доставка: total = товари + вартість доставки (таксі по зонах)
+// + текст листівки до букета (якщо покупець її додав)
 function buildOrderCart(data) {
   const cart = buildCart(data.Products);
   const delivery = resolveDelivery(data);
+  const card_text = resolveCardText(data);
   return {
     items: cart.items,
     items_total: cart.total,
     delivery,
     total: cart.total + (delivery.price || 0),
+    ...(card_text ? { card_text } : {}),
   };
 }
 

@@ -11,6 +11,20 @@ function getResend() {
   return new Resend(key);
 }
 
+function escapeHtml(v) {
+  return String(v ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
+}
+
+// текст листівки: екрануємо і зберігаємо переноси рядків
+function cardTextHtml(text) {
+  return escapeHtml(text).replace(/\n/g, "<br>");
+}
+
 function formatPrice(n) {
   return Number(n).toLocaleString("uk-UA") + " ₴";
 }
@@ -79,6 +93,7 @@ export function buildOrderEmailHtml(order, { forOwner = false } = {}) {
 
   const items = order_data?.items || [];
   const total = order_data?.total ?? 0;
+  const cardText = order_data?.card_text || "";
 
   // значення, які надсилає сайт (Delivery / Recipient-Select) -> українською
   const DELIVERY_UA = {
@@ -246,6 +261,22 @@ export function buildOrderEmailHtml(order, { forOwner = false } = {}) {
       </table>
     </td>
   </tr>
+
+  ${cardText ? `
+  <!-- CARD -->
+  <tr>
+    <td style="background:#fff9f5;padding:0 40px 24px;border-left:1px solid #eeddd0;border-right:1px solid #eeddd0;">
+      <div style="font-family:'Georgia',serif;color:#3b1f0e;font-size:16px;margin-bottom:14px;">
+        💌 Листівка до букета
+      </div>
+      <div style="background:#fdf0e8;border:1px solid #eeddd0;border-radius:10px;padding:16px 18px;
+                  color:#2c1a0e;font-size:14px;line-height:1.6;font-style:italic;">
+        ${cardTextHtml(cardText)}
+      </div>
+      ${forOwner ? `<div style="color:#a08070;font-size:12px;margin-top:8px;">Текст написав клієнт — перенесіть його на листівку без змін.</div>` : ""}
+    </td>
+  </tr>
+  ` : ""}
 
   <!-- FOOTER -->
   <tr>
