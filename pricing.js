@@ -171,7 +171,7 @@ export function createWebflowClient({ token = process.env.WEBFLOW_TOKEN, siteId 
             priceRaw: f.price || null,
             image: typeof img === "string" ? img : img?.url || "",
             isDraft: !!product.isDraft,
-            product: { id: product.id, lastPublished: product.lastPublished ?? null, fieldData: product.fieldData || {} },
+            product: { id: product.id, fieldData: product.fieldData || {} },
           });
         }
       }
@@ -559,7 +559,7 @@ function requirePricingKey(req, res, next) {
   next();
 }
 
-export function registerPricing(app, { pool, getPrices, onPricesChanged, onSitePublish, wf = createWebflowClient() }) {
+export function registerPricing(app, { pool, getPrices, onPricesChanged, wf = createWebflowClient() }) {
   const publishMode = ["subdomain", "all", "none"].includes(process.env.PRICING_PUBLISH)
     ? process.env.PRICING_PUBLISH
     : "subdomain";
@@ -569,11 +569,6 @@ export function registerPricing(app, { pool, getPrices, onPricesChanged, onSiteP
 
   // Вебхук Webflow «Site publish»: Site settings → Apps & Integrations → Webhooks
   app.post("/webhooks/webflow/site-publish", (req, res) => {
-    try {
-      onSitePublish?.(req.body);
-    } catch (err) {
-      console.error("[pricing] onSitePublish:", err?.message || err);
-    }
     if (isStagingOnlyPublish(req.body)) return res.json({ ok: true, skipped: "staging-only publish" });
     res.json({ ok: true, sync: scheduler.schedule() });
   });

@@ -6,17 +6,11 @@ import path from "path";
 import { fileURLToPath } from "url";
 import { sendOrderEmail, sendOwnerOrderEmail } from "./email.js";
 import { registerGoogleFeed } from "./feed.js";
-import { registerPricing, initPricingStore, loadPricesFromDb, createWebflowClient, detectPriceScale } from "./pricing.js";
-import { registerUpsell } from "./upsell.js";
+import { registerPricing, initPricingStore, loadPricesFromDb } from "./pricing.js";
 import { resolveDelivery } from "./delivery.js";
 import { resolveCardText } from "./card.js";
 
 const app = express();
-
-// ================== «Додати до букета» ==================
-// До загального CORS: ендпоінт відкритий і для тестового піддомену *.webflow.io (свій CORS усередині)
-const wf = createWebflowClient();
-const upsell = registerUpsell(app, { wf, getScale: (skus) => detectPriceScale(skus, PRICES) });
 
 // ================== CORS ==================
 const ALLOWED_ORIGINS = [
@@ -652,8 +646,6 @@ registerGoogleFeed(app, () => PRICES);
 
 // ✅ Ціни букетів з інгредієнтів (кнопки в Google Таблиці «CoCo — склад букетів»)
 registerPricing(app, {
-  wf,
-  onSitePublish: () => upsell.invalidate(),
   pool,
   getPrices: () => PRICES,
   onPricesChanged: refreshPricesFromDb,
