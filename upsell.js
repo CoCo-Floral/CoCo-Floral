@@ -8,7 +8,8 @@
 //
 // Скрипт у шапці сайту малює з цього списку блок у кошику та на оформленні замовлення
 // і додає товар у кошик через Webflow Commerce (потрібні productId і skuId).
-// Кеш 10 хв; скидається після публікації сайту (вебхук Webflow «Site publish»).
+// Кеш 10 хв, віддається одразу (застарілий оновлюється у фоні); прогрівається після старту
+// сервера і оновлюється після публікації сайту (вебхук Webflow «Site publish»).
 
 export const UPSELL_FIELD = "dodati-do-buketa";
 const WAIT_OPTION_ID = "5fcfcaf1fcd3d91fd99c4fe21649a10f"; // «Наявність» → «Очікується»
@@ -79,12 +80,11 @@ export function buildUpsell(skus, { scale = 100 } = {}) {
   return items.slice(0, MAX_ITEMS);
 }
 
-export function registerUpsell(app, { wf, getScale = () => 100 }) {
+export function registerUpsell(app, { wf, getScale = () => 100, warm = true }) {
   let cache = { items: null, at: 0 };
   let pending = null;
 
-  async function load() {
-    if (cache.items && Date.now() - cache.at < CACHE_MS) return cache.items;
+  function refresh() {
     if (!pending) {
       pending = wf
         .listSkus()
@@ -105,27 +105,41 @@ export function registerUpsell(app, { wf, getScale = () => 100 }) {
     return pending;
   }
 
+  // Відповідь без очікування Webflow: є список — віддаємо одразу, а застарілий оновлюємо у фоні.
+  // Чекаємо на Webflow лише тоді, коли списку ще немає зовсім (перший запит після старту).
+  function load() {
+    if (cache.items) {
+      if (Date.now() - cache.at >= CACHE_MS) {
+        refresh().catch((err) => console.error("[upsell] фонове оновлення:", err?.message || err));
+      }
+      return Promise.resolve(cache.items);
+    }
+    return refresh();
+  }
+
   app.get("/upsell.json", async (req, res) => {
     const origin = req.headers.origin;
-    if (origin && UPSELL_ORIGINS.includes(origin)) {
-      res.set("Access-Control-Allow-Origin", origin);
-      res.set("Vary", "Origin");
-    }
+    // Vary завжди: інакше браузер може взяти з кешу відповідь без CORS-заголовка
+    res.set("Vary", "Origin");
+    if (origin && UPSELL_ORIGINS.includes(origin)) res.set("Access-Control-Allow-Origin", origin);
     try {
       const items = await load();
       res.set("Cache-Control", "public, max-age=300");
       return res.json({ ok: true, items });
     } catch (err) {
       console.error("[upsell]", err?.message || err);
-      if (cache.items) return res.json({ ok: true, items: cache.items, stale: true });
       return res.status(502).json({ ok: false, error: "Upsell temporarily unavailable" });
     }
   });
 
+  // прогрів після старту, щоб перший відвідувач не чекав на Webflow API
+  if (warm) setTimeout(() => refresh().catch((err) => console.error("[upsell] прогрів:", err?.message || err)), 2000);
+
   return {
-    // після публікації: наступний запит читає Webflow заново, а старий список лишається запасним
+    // після публікації сайту: одразу перечитати Webflow (старий список віддається, поки нового немає)
     invalidate() {
       cache = { ...cache, at: 0 };
+      refresh().catch((err) => console.error("[upsell] після публікації:", err?.message || err));
     },
   };
 }
